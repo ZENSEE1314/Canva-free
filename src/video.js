@@ -327,7 +327,7 @@ async function importFile(file, extra = {}) {
   return { id, type, ...meta, ...extra };
 }
 
-async function importFiles(files, { add = true } = {}) {
+export async function importFiles(files, { add = true } = {}) {
   const wasEmpty = !V.p.clips.length;
   for (const f of files) {
     H.toast(`Importing ${f.name}…`);

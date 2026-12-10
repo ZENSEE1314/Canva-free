@@ -19,7 +19,7 @@ import {
   GRIDS, buildGrid, gridPreview, FRAMES, buildFrame, GRADIENT_ELEMENTS, buildGradientElement, gradientPreview,
 } from './library.js';
 import { AI_MODELS, AI_STYLES, closestRatio, getKey, setKey, generateImage, toDataURL, fetchMediaBlob, isFreeModel } from './ai.js';
-import { openVideoEditor, closeVideoEditor, newVideoProject, VIDEO_PRESETS, SCREEN_SIZES, VIDEO_STARTERS, applyStarter, _videoDebug } from './video.js';
+import { openVideoEditor, closeVideoEditor, newVideoProject, importFiles, VIDEO_PRESETS, SCREEN_SIZES, VIDEO_STARTERS, applyStarter, _videoDebug } from './video.js';
 import { VIDEO_TEMPLATES, TEMPLATE_CATS as VT_CATS, buildFromTemplate, templateDuration } from './videotemplates.js';
 import { icon } from './icons.js';
 import { fontsIn, fontsInFully, coreFonts, loadFamily } from './fonts.js';
@@ -3691,11 +3691,35 @@ function showStorageBanner() {
   b.querySelector('#sbReload').onclick = () => location.reload();
 }
 
+// Reel Studio runs on the user's own PC and can send a video straight into a new project.
+const SENDER_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):5174$/;
+
+function receiveFromStudio() {
+  renderHome();
+  const sender = window.opener;
+  if (!sender) return;
+  const onMessage = async (e) => {
+    if (e.source !== sender || !SENDER_ORIGIN.test(e.origin)) return;
+    const { type, file, width, height } = e.data || {};
+    if (type !== 'artvas-file' || !(file instanceof File)) return;
+    window.removeEventListener('message', onMessage);
+    const side = (v, fallback) => (Number.isFinite(v) && v >= 16 && v <= 4096 ? Math.round(v) : fallback);
+    const project = newVideoProject(side(width, 1080), side(height, 1920), file.name.replace(/\.\w+$/, ''));
+    await saveDesign(project);
+    await openVideo(project);
+    await importFiles([file]);
+  };
+  window.addEventListener('message', onMessage);
+  // Carries no data, it only says the page is ready for the file.
+  sender.postMessage({ type: 'artvas-ready' }, '*');
+}
+
 async function boot() {
   const pres = location.hash.match(/^#\/presenter\/(\w+)/);
   if (pres) return bootPresenter(app, pres[1]);
   await loadBrand();
   await loadMyTemplates();
+  if (location.hash === '#/receive') return receiveFromStudio();
   const sh = parseSharedHash();
   if (sh) {
     return openSharedLink(
