@@ -3691,26 +3691,26 @@ function showStorageBanner() {
   b.querySelector('#sbReload').onclick = () => location.reload();
 }
 
-// Reel Studio runs on the user's own PC and can send a video straight into a new project.
+// Reel Studio runs on the user's own PC and sends videos here, into this page shown inside it
+// or into a tab it opened. 'artvas-file' starts a new project, 'artvas-add' adds to the open one.
 const SENDER_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):5174$/;
 
 function receiveFromStudio() {
   renderHome();
-  const sender = window.opener;
+  const sender = window.parent !== window ? window.parent : window.opener;
   if (!sender) return;
-  const onMessage = async (e) => {
+  window.addEventListener('message', async (e) => {
     if (e.source !== sender || !SENDER_ORIGIN.test(e.origin)) return;
     const { type, file, width, height } = e.data || {};
-    if (type !== 'artvas-file' || !(file instanceof File)) return;
-    window.removeEventListener('message', onMessage);
+    if (!(file instanceof File) || (type !== 'artvas-file' && type !== 'artvas-add')) return;
+    if (type === 'artvas-add' && document.querySelector('#vCanvas')) return importFiles([file]);
     const side = (v, fallback) => (Number.isFinite(v) && v >= 16 && v <= 4096 ? Math.round(v) : fallback);
     const project = newVideoProject(side(width, 1080), side(height, 1920), file.name.replace(/\.\w+$/, ''));
     await saveDesign(project);
     await openVideo(project);
     await importFiles([file]);
-  };
-  window.addEventListener('message', onMessage);
-  // Carries no data, it only says the page is ready for the file.
+  });
+  // Carries no data, it only says the page is ready for files.
   sender.postMessage({ type: 'artvas-ready' }, '*');
 }
 

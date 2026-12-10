@@ -3313,6 +3313,10 @@ function renderCaptionsPanel(p) {
       <p class="muted" id="capStatus">${H.esc(c.status || '')}</p>
       <button class="btn ghost block" id="capFile" ${c.busy ? 'disabled' : ''}>${H.icon('upload', 14)} Get captions from another video or audio file</button>
       <p class="muted small-note">Listens to a file without adding it to your video, and puts its words on the timeline from the playhead.</p></div>
+    ${n ? `<h4>Caption to speech</h4>
+    <div class="field"><label>Voice</label><select class="search" id="capVoice">${ONLINE_LANGS.map((l) => `<optgroup label="${H.esc(l.label)}">${l.voices.map((x) => `<option value="${x.id}" ${x.id === captionVoice() ? 'selected' : ''}>${H.esc(`${x.name} · ${x.desc}`)}</option>`).join('')}</optgroup>`).join('')}</select></div>
+    <label class="row"><input type="checkbox" id="capMute" ${c.muteOriginal ? 'checked' : ''}> Turn off the video's own sound</label>
+    <button class="btn primary block" id="capSpeak" ${c.busy ? 'disabled' : ''}>🔊 Read captions aloud</button>` : ''}
     ${n ? `<h4>Download captions</h4>
     <div class="row wrap"><button class="btn ghost small" id="capSrt">${H.icon('download', 14)} Subtitles (.srt)</button><button class="btn ghost small" id="capTxt">${H.icon('download', 14)} Text (.txt)</button><button class="btn ghost small" id="capCopy">${H.icon('copy', 14)} Copy text</button></div>
     <p class="muted small-note">.srt files work with YouTube, Facebook, TikTok Studio and most video players.</p>` : ''}
@@ -3350,6 +3354,12 @@ function renderCaptionsPanel(p) {
   const cl = $('#capClear', p);
   if (cl) cl.onclick = () => { V.p.overlays = V.p.overlays.filter((o) => !o.caption); commit(); renderCaptionsPanel(p); };
   $('#capAuto', p).onclick = () => runAutoCaptions(p);
+  const speakBtn = $('#capSpeak', p);
+  if (speakBtn) {
+    $('#capVoice', p).onchange = (e) => (c.voice = e.target.value);
+    $('#capMute', p).onchange = (e) => (c.muteOriginal = e.target.checked);
+    speakBtn.onclick = () => speakCaptions(p);
+  }
   $('#capFile', p).onclick = () => {
     const inp = document.createElement('input');
     inp.type = 'file';
@@ -3372,6 +3382,57 @@ function renderCaptionsPanel(p) {
       H.toast("Couldn't copy — use Text (.txt) instead");
     }
   };
+}
+
+// The chosen voice, else one that matches the language the captions are written in.
+function captionVoice() {
+  if (V.cap?.voice) return V.cap.voice;
+  const chinese = /[\u4e00-\u9fff]/.test(captionList().map((o) => o.text).join(''));
+  return chinese ? 'zh-CN-XiaoxiaoNeural' : 'en-US-AvaNeural';
+}
+
+const MAX_SPEECH_SPEED = 1.6;
+
+async function speakCaptions(p) {
+  const c = V.cap;
+  const project = V.p;
+  const list = captionList();
+  const voice = captionVoice();
+  const status = (m) => { c.status = m; const el = $('#capStatus'); if (el) el.textContent = m; };
+  c.busy = true;
+  renderCaptionsPanel(p);
+  try {
+    const spoken = [];
+    for (let i = 0; i < list.length; i++) {
+      status(`Making voice ${i + 1} of ${list.length}…`);
+      const cap = list[i];
+      const room = (list[i + 1]?.start ?? cap.start + cap.dur + 1) - cap.start;
+      let out = await speakOnline(cap.text, { voice });
+      // speak a little faster when the line would run into the next one
+      if (out.duration > room * 1.15) out = await speakOnline(cap.text, { voice, speed: Math.min(MAX_SPEECH_SPEED, out.duration / room) });
+      if (V?.p !== project) return;
+      spoken.push({ out, start: cap.start });
+    }
+    // reading again replaces the earlier voice instead of stacking on it
+    V.p.audio = V.p.audio.filter((a) => !a.captionVoice);
+    for (let i = 0; i < spoken.length; i++) {
+      const { out, start } = spoken[i];
+      const m = await importFile(new File([out.blob], `Caption voice ${i + 1}.mp3`, { type: out.blob.type }));
+      if (!m || V?.p !== project) return;
+      addAudio(m.id, m.duration, start);
+      Object.assign(V.p.audio[V.p.audio.length - 1], { fadeOut: 0, captionVoice: true });
+    }
+    if (c.muteOriginal) V.p.clips.forEach((clip) => (clip.muted = true));
+    commit();
+    status(`Voice added for ${spoken.length} captions.`);
+  } catch (e) {
+    console.error(e);
+    status(e.message || 'Voice generation failed');
+    H.toast(c.status);
+  } finally {
+    c.busy = false;
+    if (V?.p === project && $('#capStatus')) renderCaptionsPanel(p);
+  }
 }
 
 async function runAutoCaptions(p, file) {
